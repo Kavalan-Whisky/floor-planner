@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2D 室內平面規劃 Floor Planner</title>
+<style>
+:root{--bg:#171310;--card:#26201b;--ink:#f3ece4;--mut:#b8a894;--acc:#f0a860;--bad:#f87171;--good:#7ed957}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 4px;max-width:980px;margin:auto}
+h1{font-size:1.5rem;margin:0 0 6px}.sub{color:var(--mut);margin:0}
+main{max-width:980px;margin:auto;padding:12px 16px 32px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid #453a30;border-radius:14px;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+label{font-size:.85rem;color:var(--mut);display:block}
+input,select,textarea{width:100%;margin-top:4px;padding:9px;border-radius:8px;border:1px solid #5c4d3f;background:#14100d;color:var(--ink);font-size:1rem}
+textarea{font-family:ui-monospace,monospace;font-size:.8rem;min-height:70px}
+button{background:#3a2f26;color:var(--ink);border:1px solid #5c4d3f;border-radius:10px;padding:10px 14px;font-size:.98rem;cursor:pointer}
+button.primary{background:var(--acc);color:#3a2205;font-weight:700;border:0}
+button:active{transform:scale(.98)}
+.palette{display:flex;flex-wrap:wrap;gap:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+canvas{width:100%;height:auto;display:block;background:#14100d;border-radius:10px;touch-action:none}
+.stats{display:flex;flex-wrap:wrap;gap:14px}
+.stats b{font-size:1.15rem}
+.bad{color:var(--bad);font-weight:700}.good{color:var(--good);font-weight:700}
+footer{max-width:980px;margin:auto;padding:0 16px 36px;color:var(--mut);font-size:.85rem}
+small{color:var(--mut)}
+</style>
+</head>
+<body>
+<header>
+<h1>🛋️ 2D 室內平面規劃</h1>
+<p class="sub">設定房間尺寸，點選家具加入平面圖，拖曳移動（支援觸控）、旋轉、刪除；重疊或超出房間會即時標紅，並計算面積使用率。可存到瀏覽器或匯出／匯入 JSON。</p>
+</header>
+<main>
+<section class="card">
+<h2>房間設定</h2>
+<div class="grid">
+<label>房間寬（公尺）<input id="inRoomW" type="number" value="5" min="1" max="30" step="0.1"></label>
+<label>房間深（公尺）<input id="inRoomH" type="number" value="4" min="1" max="30" step="0.1"></label>
+<label>格線吸附
+<select id="inSnap"><option value="0">關閉</option><option value="0.05">5 cm</option><option value="0.1" selected>10 cm</option><option value="0.25">25 cm</option></select></label>
+</div>
+<p class="row"><button id="btnRoom" class="primary">套用房間尺寸</button>
+<button id="btnClear">清空家具</button></p>
+<div class="stats">
+<span>房間面積 <b id="stRoom">–</b> m²</span>
+<span>家具佔地 <b id="stUsed">–</b> m²</span>
+<span>使用率 <b id="stPct">–</b></span>
+<span id="stWarn"></span>
+</div>
+</section>
+
+<section class="card">
+<h2>加入家具（點按加入，尺寸為常見約略值）</h2>
+<div class="palette" id="palette"></div>
+<small>地毯為裝飾層，不參與碰撞判定、也不計入佔地面積。其餘家具以旋轉矩形（SAT 分離軸定理）判定重疊。</small>
+</section>
+
+<section class="card">
+<canvas id="board" width="920" height="640"></canvas>
+<p class="row">
+<button id="btnRotate">⟳ 旋轉 15°</button>
+<button id="btnRotate90">⟳ 旋轉 90°</button>
+<button id="btnDup">⧉ 複製</button>
+<button id="btnDelete">🗑 刪除所選</button>
+<span id="selInfo">未選取家具</span>
+</p>
+<small>操作：點按家具選取後拖曳移動（滑鼠或手指皆可）；紅色＝與其他家具重疊或超出房間範圍。鍵盤：Delete 刪除、R 旋轉 15°。</small>
+</section>
+
+<section class="card">
+<h2>儲存 / 載入</h2>
+<p class="row">
+<button id="btnSave" class="primary">💾 存到瀏覽器</button>
+<button id="btnLoad">📂 從瀏覽器載入</button>
+<button id="btnExport">⬇ 匯出 JSON</button>
+<label style="flex:1;min-width:160px">匯入 JSON 檔<input id="inFile" type="file" accept=".json,application/json"></label>
+</p>
+<textarea id="jsonBox" placeholder="匯出的 JSON 會顯示在這裡；也可貼上 JSON 後按「由文字匯入」"></textarea>
+<p class="row"><button id="btnImportText">由文字匯入</button><span id="saveMsg"></span></p>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本頁為非營利教育／規劃輔助工具。家具尺寸為常見約略值，實際產品與房間（含牆厚、門窗、樑柱、插座位置）請以現場量測與廠商規格為準；本工具不取代室內設計、建築或消防法規評估。資料只存在你的瀏覽器 localStorage，不會上傳。</p>
+</footer>
+<script>
+"use strict";
+/* Furniture catalog: w x d in metres (typical approximate sizes) */
+const CATALOG=[
+ {type:"sofa",name:"沙發",w:2.0,d:0.9,color:"#c97b4a"},
+ {type:"bedDouble",name:"雙人床",w:1.5,d:1.9,color:"#7a9cc6"},
+ {type:"bedSingle",name:"單人床",w:0.9,d:1.9,color:"#93b8d8"},
+ {type:"diningTable",name:"餐桌",w:1.4,d:0.8,color:"#b08968"},
+ {type:"desk",name:"書桌",w:1.2,d:0.6,color:"#a3b18a"},
+ {type:"wardrobe",name:"衣櫃",w:1.8,d:0.6,color:"#8d6e63"},
+ {type:"bookshelf",name:"書櫃",w:0.9,d:0.35,color:"#6d8ea0"},
+ {type:"tvStand",name:"電視櫃",w:1.6,d:0.4,color:"#5f6caf"},
+ {type:"coffeeTable",name:"茶几",w:1.1,d:0.55,color:"#d4a373"},
+ {type:"fridge",name:"冰箱",w:0.7,d:0.7,color:"#adb5bd"},
+ {type:"washer",name:"洗衣機",w:0.65,d:0.65,color:"#90c2c9"},
+ {type:"chair",name:"餐椅",w:0.45,d:0.45,color:"#e0aaff"},
+ {type:"bathtub",name:"浴缸",w:1.7,d:0.75,color:"#a8dadc"},
+ {type:"plant",name:"盆栽",w:0.4,d:0.4,color:"#588157"},
+ {type:"rug",name:"地毯",w:2.0,d:1.4,color:"#9d6b9e",decor:true}
+];
+const catalogByType={};CATALOG.forEach(c=>catalogByType[c.type]=c);
+let nextId=1;
+function createState(roomW,roomH){
+  return{roomW:roomW||5,roomH:roomH||4,items:[],selectedId:null,snap:0.1};
+}
+function snapValue(v,snap){return snap>0?Math.round(v/snap)*snap:v;}
+function addItem(state,type,x,y,angle){
+  const c=catalogByType[type];if(!c)throw new Error("unknown furniture: "+type);
+  const item={id:nextId++,type,name:c.name,w:c.w,d:c.d,
+    x:x!==undefined?x:state.roomW/2,y:y!==undefined?y:state.roomH/2,
+    angle:angle||0,decor:!!c.decor,color:c.color};
+  state.items.push(item);state.selectedId=item.id;return item;
+}
+function findItem(state,id){return state.items.find(i=>i.id===id)||null;}
+function moveItem(state,id,x,y){
+  const it=findItem(state,id);if(!it)return null;
+  it.x=snapValue(x,state.snap);it.y=snapValue(y,state.snap);return it;
+}
+function rotateItem(state,id,deg){
+  const it=findItem(state,id);if(!it)return null;
+  it.angle=((it.angle+deg)%360+360)%360;return it;
+}
+function removeItem(state,id){
+  const before=state.items.length;
+  state.items=state.items.filter(i=>i.id!==id);
+  if(state.selectedId===id)state.selectedId=null;
+  return state.items.length<before;
+}
+function duplicateItem(state,id){
+  const it=findItem(state,id);if(!it)return null;
+  const copy=addItem(state,it.type,it.x+0.3,it.y+0.3,it.angle);
+  copy.w=it.w;copy.d=it.d;return copy;
+}
+/* rotated-rectangle geometry; x,y = centre, metres, angle degrees */
+function corners(item){
+  const a=item.angle*Math.PI/180,cos=Math.cos(a),sin=Math.sin(a);
+  const hw=item.w/2,hd=item.d/2;
+  return[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd]].map(([lx,ly])=>({
+    x:item.x+lx*cos-ly*sin,y:item.y+lx*sin+ly*cos}));
+}
+function axesOf(item){
+  const a=item.angle*Math.PI/180;
+  return[{x:Math.cos(a),y:Math.sin(a)},{x:-Math.sin(a),y:Math.cos(a)}];
+}
+function rectsCollide(a,b){
+  const ca=corners(a),cb=corners(b);
+  const axes=axesOf(a).concat(axesOf(b));
+  for(const ax of axes){
+    const pa=ca.map(p=>p.x*ax.x+p.y*ax.y),pb=cb.map(p=>p.x*ax.x+p.y*ax.y);
+    if(Math.max.apply(null,pa)<=Math.min.apply(null,pb)+1e-9||
+       Math.max.apply(null,pb)<=Math.min.apply(null,pa)+1e-9)return false; /* separating axis (touching = ok) */
+  }
+  return true;
+}
+function isOutOfBounds(state,item){
+  return corners(item).some(p=>p.x<-1e-9||p.y<-1e-9||p.x>state.roomW+1e-9||p.y>state.roomH+1e-9);
+}
+function problems(state){
+  const bad=new Set();
+  const solid=state.items.filter(i=>!i.decor);
+  solid.forEach(it=>{if(isOutOfBounds(state,it))bad.add(it.id);});
+  for(let i=0;i<solid.length;i++)for(let j=i+1;j<solid.length;j++)
+    if(rectsCollide(solid[i],solid[j])){bad.add(solid[i].id);bad.add(solid[j].id);}
+  return bad;
+}
+function areaUsage(state){
+  const room=state.roomW*state.roomH;
+  const used=state.items.filter(i=>!i.decor).reduce((s,i)=>s+i.w*i.d,0);
+  return{room,used,pct:room>0?used/room*100:0};
+}
+function serialize(state){
+  return JSON.stringify({version:1,roomW:state.roomW,roomH:state.roomH,snap:state.snap,
+    items:state.items.map(i=>({type:i.type,x:i.x,y:i.y,angle:i.angle,w:i.w,d:i.d}))},null,2);
+}
+function deserialize(json){
+  const data=typeof json==="string"?JSON.parse(json):json;
+  if(!data||typeof data.roomW!=="number"||typeof data.roomH!=="number"||!Array.isArray(data.items))
+    throw new Error("invalid floor plan JSON");
+  const state=createState(data.roomW,data.roomH);
+  if(typeof data.snap==="number")state.snap=data.snap;
+  data.items.forEach(raw=>{
+    if(!catalogByType[raw.type])throw new Error("unknown furniture: "+raw.type);
+    const it=addItem(state,raw.type,raw.x,raw.y,raw.angle||0);
+    if(typeof raw.w==="number")it.w=raw.w;
+    if(typeof raw.d==="number")it.d=raw.d;
+  });
+  state.selectedId=null;return state;
+}
+function pointInItem(item,px,py){
+  const a=-item.angle*Math.PI/180,dx=px-item.x,dy=py-item.y;
+  const lx=dx*Math.cos(a)-dy*Math.sin(a),ly=dx*Math.sin(a)+dy*Math.cos(a);
+  return Math.abs(lx)<=item.w/2&&Math.abs(ly)<=item.d/2;
+}
+
+/* ============ UI ============ */
+const $=id=>document.getElementById(id);
+let state=createState(5,4);
+/* starter layout */
+addItem(state,"rug",2.5,2.6);addItem(state,"sofa",2.5,3.45);
+addItem(state,"coffeeTable",2.5,2.5);addItem(state,"tvStand",2.5,0.35);
+addItem(state,"bookshelf",4.5,0.3);addItem(state,"plant",0.35,0.35);
+state.selectedId=null;
+
+function view(){
+  const cv=$("board");const W=cv?cv.width:920,H=cv?cv.height:640,pad=40;
+  const scale=Math.min((W-2*pad)/state.roomW,(H-2*pad)/state.roomH);
+  return{scale,ox:(W-state.roomW*scale)/2,oy:(H-state.roomH*scale)/2,W,H};
+}
+function draw(){
+  updateStats(); /* stats must update even where canvas 2d is unavailable */
+  const cv=$("board");if(!cv||!cv.getContext)return;const ctx=cv.getContext("2d");if(!ctx)return;
+  const v=view();ctx.clearRect(0,0,v.W,v.H);
+  const X=m=>v.ox+m*v.scale,Y=m=>v.oy+m*v.scale;
+  /* floor + 0.5 m grid */
+  ctx.fillStyle="#2e2620";ctx.fillRect(X(0),Y(0),state.roomW*v.scale,state.roomH*v.scale);
+  ctx.strokeStyle="#453a30";ctx.lineWidth=1;
+  for(let gx=0;gx<=state.roomW+1e-9;gx+=0.5){ctx.beginPath();ctx.moveTo(X(gx),Y(0));ctx.lineTo(X(gx),Y(state.roomH));ctx.stroke();}
+  for(let gy=0;gy<=state.roomH+1e-9;gy+=0.5){ctx.beginPath();ctx.moveTo(X(0),Y(gy));ctx.lineTo(X(state.roomW),Y(gy));ctx.stroke();}
+  ctx.strokeStyle="#f0a860";ctx.lineWidth=3;
+  ctx.strokeRect(X(0),Y(0),state.roomW*v.scale,state.roomH*v.scale);
+  ctx.fillStyle="#b8a894";ctx.font="16px system-ui";ctx.textAlign="center";
+  ctx.fillText(state.roomW+" m",X(state.roomW/2),Y(0)-12);
+  ctx.save();ctx.translate(X(0)-14,Y(state.roomH/2));ctx.rotate(-Math.PI/2);
+  ctx.fillText(state.roomH+" m",0,0);ctx.restore();
+  const bad=problems(state);
+  const ordered=state.items.slice().sort((a,b)=>(b.decor?1:0)-(a.decor?1:0));
+  ordered.forEach(it=>{
+    const cs=corners(it);
+    ctx.beginPath();cs.forEach((p,i)=>i?ctx.lineTo(X(p.x),Y(p.y)):ctx.moveTo(X(p.x),Y(p.y)));
+    ctx.closePath();
+    ctx.globalAlpha=it.decor?0.45:0.92;
+    ctx.fillStyle=bad.has(it.id)?"#f87171":it.color;ctx.fill();
+    ctx.globalAlpha=1;
+    ctx.lineWidth=it.id===state.selectedId?4:1.5;
+    ctx.strokeStyle=it.id===state.selectedId?"#ffffff":(bad.has(it.id)?"#ef4444":"#14100d");
+    ctx.stroke();
+    ctx.fillStyle="#14100d";ctx.font="bold 15px system-ui";ctx.textAlign="center";
+    ctx.fillText(it.name,X(it.x),Y(it.y)+5);
+    ctx.font="12px system-ui";ctx.fillStyle="rgba(20,16,13,.75)";
+    ctx.fillText(it.w.toFixed(2)+"×"+it.d.toFixed(2),X(it.x),Y(it.y)+22);
+  });
+  updateStats(bad);
+}
+function updateStats(bad){
+  bad=bad||problems(state);
+  const u=areaUsage(state);
+  if($("stRoom"))$("stRoom").textContent=u.room.toFixed(1);
+  if($("stUsed"))$("stUsed").textContent=u.used.toFixed(2);
+  if($("stPct"))$("stPct").textContent=u.pct.toFixed(1)+"%";
+  if($("stWarn"))$("stWarn").innerHTML=bad.size?
+    '<span class="bad">⚠️ '+bad.size+' 件家具重疊或超出房間</span>':
+    '<span class="good">✅ 無重疊、都在房間內</span>';
+  const sel=findItem(state,state.selectedId);
+  if($("selInfo"))$("selInfo").textContent=sel?
+    ("已選："+sel.name+" "+sel.w.toFixed(2)+"×"+sel.d.toFixed(2)+" m，角度 "+sel.angle+"°，中心 ("+
+     sel.x.toFixed(2)+", "+sel.y.toFixed(2)+")"):"未選取家具";
+}
+/* pointer (mouse + touch via Pointer Events) */
+let drag=null;
+function canvasPos(evt){
+  const cv=$("board"),rect=cv.getBoundingClientRect(),v=view();
+  const cx=(evt.clientX-rect.left)*(cv.width/rect.width);
+  const cy=(evt.clientY-rect.top)*(cv.height/rect.height);
+  return{x:(cx-v.ox)/v.scale,y:(cy-v.oy)/v.scale};
+}
+function onDown(evt){
+  const p=canvasPos(evt);
+  for(let i=state.items.length-1;i>=0;i--){
+    const it=state.items[i];
+    if(pointInItem(it,p.x,p.y)){
+      state.selectedId=it.id;drag={id:it.id,dx:it.x-p.x,dy:it.y-p.y};
+      if(evt.preventDefault)evt.preventDefault();
+      draw();return;
+    }
+  }
+  state.selectedId=null;draw();
+}
+function onMove(evt){
+  if(!drag)return;const p=canvasPos(evt);
+  moveItem(state,drag.id,p.x+drag.dx,p.y+drag.dy);
+  if(evt.preventDefault)evt.preventDefault();
+  draw();
+}
+function onUp(){drag=null;}
+const LS_KEY="floor-planner-v1";
+function saveLocal(){
+  try{localStorage.setItem(LS_KEY,serialize(state));$("saveMsg").textContent="已存到瀏覽器 ✓";}
+  catch(e){$("saveMsg").textContent="儲存失敗："+e.message;}
+}
+function loadLocal(){
+  try{const raw=localStorage.getItem(LS_KEY);
+    if(!raw){$("saveMsg").textContent="瀏覽器裡還沒有存檔。";return;}
+    state=deserialize(raw);syncRoomInputs();draw();$("saveMsg").textContent="已載入 ✓";
+  }catch(e){$("saveMsg").textContent="載入失敗："+e.message;}
+}
+function syncRoomInputs(){
+  if($("inRoomW"))$("inRoomW").value=state.roomW;
+  if($("inRoomH"))$("inRoomH").value=state.roomH;
+  if($("inSnap"))$("inSnap").value=String(state.snap);
+}
+function initUI(){
+  const pal=$("palette");
+  CATALOG.forEach(c=>{
+    const b=document.createElement("button");
+    b.textContent="＋ "+c.name+" "+c.w+"×"+c.d;
+    b.addEventListener("click",()=>{
+      const n=state.items.length;
+      addItem(state,c.type,state.roomW/2+((n%5)-2)*0.25,state.roomH/2+((n%3)-1)*0.25);
+      draw();
+    });
+    pal.appendChild(b);
+  });
+  const cv=$("board");
+  if(cv&&cv.addEventListener){
+    cv.addEventListener("pointerdown",onDown);
+    cv.addEventListener("pointermove",onMove);
+    cv.addEventListener("pointerup",onUp);
+    cv.addEventListener("pointercancel",onUp);
+  }
+  $("btnRoom").addEventListener("click",()=>{
+    const w=parseFloat($("inRoomW").value),h=parseFloat($("inRoomH").value);
+    if(w>0&&h>0){state.roomW=Math.min(30,w);state.roomH=Math.min(30,h);draw();}
+  });
+  $("inSnap").addEventListener("change",()=>{state.snap=parseFloat($("inSnap").value)||0;});
+  $("btnClear").addEventListener("click",()=>{state.items=[];state.selectedId=null;draw();});
+  $("btnRotate").addEventListener("click",()=>{if(state.selectedId)rotateItem(state,state.selectedId,15);draw();});
+  $("btnRotate90").addEventListener("click",()=>{if(state.selectedId)rotateItem(state,state.selectedId,90);draw();});
+  $("btnDup").addEventListener("click",()=>{if(state.selectedId)duplicateItem(state,state.selectedId);draw();});
+  $("btnDelete").addEventListener("click",()=>{if(state.selectedId)removeItem(state,state.selectedId);draw();});
+  $("btnSave").addEventListener("click",saveLocal);
+  $("btnLoad").addEventListener("click",loadLocal);
+  $("btnExport").addEventListener("click",()=>{
+    const json=serialize(state);$("jsonBox").value=json;
+    try{
+      const blob=new Blob([json],{type:"application/json"});
+      const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+      a.download="floor-plan.json";a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    }catch(e){/* jsdom / old browser: textarea copy still works */}
+    $("saveMsg").textContent="JSON 已匯出（也可直接複製下方文字）";
+  });
+  $("btnImportText").addEventListener("click",()=>{
+    try{state=deserialize($("jsonBox").value);syncRoomInputs();draw();$("saveMsg").textContent="匯入成功 ✓";}
+    catch(e){$("saveMsg").textContent="匯入失敗："+e.message;}
+  });
+  $("inFile").addEventListener("change",evt=>{
+    const f=evt.target.files&&evt.target.files[0];if(!f)return;
+    const reader=new FileReader();
+    reader.onload=()=>{try{state=deserialize(String(reader.result));syncRoomInputs();draw();
+      $("saveMsg").textContent="檔案匯入成功 ✓";}catch(e){$("saveMsg").textContent="匯入失敗："+e.message;}};
+    reader.readAsText(f);
+  });
+  document.addEventListener("keydown",evt=>{
+    if(!state.selectedId)return;
+    if(evt.key==="Delete"||evt.key==="Backspace"){removeItem(state,state.selectedId);draw();}
+    if(evt.key==="r"||evt.key==="R"){rotateItem(state,state.selectedId,15);draw();}
+  });
+  draw();
+}
+if(typeof document!=="undefined"&&$("board"))initUI();
+window.__app={CATALOG,createState,addItem,findItem,moveItem,rotateItem,removeItem,duplicateItem,
+  corners,rectsCollide,isOutOfBounds,problems,areaUsage,serialize,deserialize,pointInItem,
+  snapValue,draw,getState:()=>state,setState:s=>{state=s;draw();}};
+</script>
+</body>
+</html>
